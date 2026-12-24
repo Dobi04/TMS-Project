@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using TMS.Application;
@@ -7,6 +8,7 @@ using TMS.Application.Interfaces;
 using TMS.Application.Interfaces.Repositories;
 using TMS.Domain.Enums;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using System.Threading.RateLimiting;
@@ -43,16 +45,50 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 
+// In production the frontend and the API share one address, so no other origin is allowed unless it is configured.
+var allowedOrigins = ReadList("Cors:AllowedOrigins");
+if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
+    allowedOrigins = ["http://localhost:5173"];
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(allowedOrigins)
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
     });
 });
+#endregion
+
+#region Reverse Proxy
+// Forwarded headers can be faked by anyone, so they are used only when they come from a listed proxy.
+var knownProxies = ReadList("ForwardedHeaders:KnownProxies");
+var knownNetworks = ReadList("ForwardedHeaders:KnownNetworks");
+var isBehindProxy = knownProxies.Length > 0 || knownNetworks.Length > 0;
+
+if (isBehindProxy)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+
+        foreach (var address in knownProxies)
+            options.KnownProxies.Add(IPAddress.Parse(address));
+
+        foreach (var network in knownNetworks)
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    });
+}
+
+string[] ReadList(string key) =>
+    builder.Configuration.GetSection(key).Get<string[]>()?
+        .Where(value => !string.IsNullOrWhiteSpace(value))
+        .Select(value => value.Trim())
+        .ToArray() ?? [];
 #endregion
 
 #region JWT Configuration
@@ -142,7 +178,8 @@ builder.Services.AddRateLimiter(options =>
 #region App Pipeline
 var app = builder.Build();
 
-app.UseForwardedHeaders();
+if (isBehindProxy)
+    app.UseForwardedHeaders();
 
 if (app.Environment.IsDevelopment())
 {

@@ -238,6 +238,33 @@ The app will be available at `http://localhost:5173`. The Vite dev server forwar
 
 ---
 
+## 🌐 Deployment
+
+One server with a reverse proxy is enough: the proxy serves the built frontend and forwards `/api` to the backend. Both must be on **the same site**, because the login cookie uses `SameSite=Strict`, and the site needs **HTTPS**, because the cookie is `Secure`. A single MySQL 8 server is enough; the replicas are optional.
+
+1. Build the frontend with `npm ci && npm run build`, then copy `frontend/dist` to the server.
+2. Publish the API from `backend` with `dotnet publish src/TMS.API -c Release -o publish`.
+3. Set the variables from step 2 of *Getting Started* on the server, with new passwords and a new `Jwt__Key`, and add:
+
+```
+ASPNETCORE_ENVIRONMENT=Production
+ASPNETCORE_URLS=http://127.0.0.1:5100
+ForwardedHeaders__KnownProxies__0=127.0.0.1
+```
+
+4. Apply the migrations with `dotnet ef database update`, using the production connection string.
+5. Configure the proxy. See [docker/nginx.example.conf](docker/nginx.example.conf).
+
+| Setting | When it is needed |
+|---|---|
+| `ForwardedHeaders__KnownProxies__0`, `__1`, ... | IP address of the proxy in front of the API |
+| `ForwardedHeaders__KnownNetworks__0`, `__1`, ... | Network of the proxy, such as `172.18.0.0/16` in Docker, when its address can change |
+| `Cors__AllowedOrigins__0`, `__1`, ... | Only when the frontend has a different address on the same site, such as `https://app.example.com` |
+
+Without the proxy setting, all visitors share the proxy's address, and therefore one login limit. List only your own proxy: a listed address can claim to be any visitor. The API port must not be reachable from the internet.
+
+---
+
 ## 🔐 Environment Variables (.env)
 
 **Root `.env`** (for Docker/MySQL and the backend connection):
@@ -288,7 +315,7 @@ dotnet test tests/TMS.IntegrationTests   # needs Docker running
 ```
 
 - **Unit tests** cover login, registration, email verification, stock checks and tyre management rules.
-- **Integration tests** start a temporary MySQL container, apply the migrations and call the real API: registration to login, attempt and rate limits, role access, and production to sale to stock report, parallel sales, and access after deactivation.
+- **Integration tests** start a temporary MySQL container, apply the migrations and call the real API: registration to login, attempt and rate limits, role access, and production to sale to stock report, parallel sales, access after deactivation, and requests through a proxy.
 
 ---
 
