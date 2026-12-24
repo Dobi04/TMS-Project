@@ -1,8 +1,7 @@
 import axios from "axios";
 
 export const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
-  withCredentials: true,
+  // Requests stay on the frontend's own origin; the server (Vite proxy in development) forwards /api to the backend.
 });
 
 apiClient.interceptors.response.use(

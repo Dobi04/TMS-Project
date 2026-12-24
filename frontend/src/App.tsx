@@ -21,13 +21,18 @@ function App() {
       .get('/api/Auth/me')
       .then((response) => {
         const { username, role } = response.data;
-        localStorage.setItem('username', username);
-        localStorage.setItem('role', role);
+        // An anonymous visitor gets null values, which localStorage would store as the text "null".
+        if (username && role) {
+          localStorage.setItem('username', username);
+          localStorage.setItem('role', role);
+        } else {
+          localStorage.removeItem('username');
+          localStorage.removeItem('role');
+        }
+        window.dispatchEvent(new Event('auth:changed'));
       })
-      .catch(() =>{
-        localStorage.removeItem('username');
-        localStorage.removeItem('role');
-      })
+      // A temporary error does not mean the session ended; a 401 is handled in api/client.ts.
+      .catch(() => {});
   }, []);
   return (
     <BrowserRouter>
