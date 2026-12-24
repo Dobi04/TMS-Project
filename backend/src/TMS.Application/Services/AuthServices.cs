@@ -25,7 +25,7 @@ public class AuthServices : IAuthServices
     private readonly IUserRepository _userRepository;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
     private readonly IPasswordHasher _passwordHasher;
-    private readonly IEmailSender _emailSender;
+    private readonly IEmailQueue _emailQueue;
     private readonly IAuditLogRepository _auditLogRepository;
     private readonly ICurrentUserService _currentUserService;
 
@@ -33,14 +33,14 @@ public class AuthServices : IAuthServices
         IUserRepository userRepository,
         IJwtTokenGenerator jwtTokenGenerator,
         IPasswordHasher passwordHasher,
-        IEmailSender emailSender,
+        IEmailQueue emailQueue,
         IAuditLogRepository auditLogRepository,
         ICurrentUserService currentUserService)
     {
         _userRepository = userRepository;
         _jwtTokenGenerator = jwtTokenGenerator;
         _passwordHasher = passwordHasher;
-        _emailSender = emailSender;
+        _emailQueue = emailQueue;
         _auditLogRepository = auditLogRepository;
         _currentUserService = currentUserService;
     }
@@ -104,6 +104,9 @@ public class AuthServices : IAuthServices
     #region Registration
     public async Task<MessageResponseDTO> RegisterAsync(RegistrationDTO dto)
     {
+        // Hashed first, so a request for an existing account does the same work as one for a new account.
+        var passwordHash = _passwordHasher.Hash(dto.Password);
+
         var existingUsername = await _userRepository.FindByUsernameAsync(dto.Username);
         var existingEmail = await _userRepository.FindByEmailAsync(dto.Email);
         if (existingUsername != null || existingEmail != null)
@@ -137,7 +140,7 @@ public class AuthServices : IAuthServices
             Surname = dto.Surname,
             Username = dto.Username,
             Email = dto.Email,
-            PasswordHash = _passwordHasher.Hash(dto.Password),
+            PasswordHash = passwordHash,
             VerificationCode = code,
             VerificationCodeExpiry = DateTime.UtcNow.AddMinutes(VerificationCodeValidityMinutes)
         };
@@ -145,11 +148,11 @@ public class AuthServices : IAuthServices
         await _userRepository.AddPendingAsync(pendingRegistration);
         await _userRepository.SaveChangesAsync();
         var safeName = WebUtility.HtmlEncode(pendingRegistration.Name);
-        await _emailSender.SendEmailAsync(
+        _emailQueue.Enqueue(new EmailMessage(
             pendingRegistration.Email,
             "Verifikacija naloga",
             $"<p>Zdravo {safeName},</p><p>Tvoj verifikacioni kod je: <b>{code}</b></p>" +
-            $"<p>Kod važi {VerificationCodeValidityMinutes} minuta.</p>");
+            $"<p>Kod važi {VerificationCodeValidityMinutes} minuta.</p>"));
 
         return new MessageResponseDTO
         {
@@ -176,11 +179,11 @@ public class AuthServices : IAuthServices
         pendingRegistration.VerificationCodeExpiry = DateTime.UtcNow.AddMinutes(VerificationCodeValidityMinutes);
 
         await _userRepository.SaveChangesAsync();
-        await _emailSender.SendEmailAsync(
+        _emailQueue.Enqueue(new EmailMessage(
             pendingRegistration.Email,
             "Verifikacija naloga",
             $"<p>Tvoj novi verifikacioni kod je: <b>{code}</b></p>" +
-            $"<p>Kod važi {VerificationCodeValidityMinutes} minuta.</p>");
+            $"<p>Kod važi {VerificationCodeValidityMinutes} minuta.</p>"));
 
         return new MessageResponseDTO { Message = "A new code has been sent." };
     }

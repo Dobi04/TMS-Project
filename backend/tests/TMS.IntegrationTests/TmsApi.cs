@@ -57,15 +57,25 @@ public sealed class TmsApi(string connectionString) : WebApplicationFactory<Prog
     public HttpClient CreateHttpsClient() =>
         CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 
-    public HttpClient CreateClientAs(Roles role)
+    /// <summary>Creates a real account with the role, because every request checks the account in the database.</summary>
+    public async Task<(HttpClient Client, User User)> CreateUserAsync(Roles role)
     {
+        var name = "t" + Guid.NewGuid().ToString("N")[..12];
+        var user = new User { Username = name, Email = $"{name}@test.local", PasswordHash = "x", Role = role, IsEmailVerified = true };
+        await WithDbAsync(async db =>
+        {
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+        });
+
         using var scope = Services.CreateScope();
-        var token = scope.ServiceProvider.GetRequiredService<IJwtTokenGenerator>()
-            .GenerateToken(new User { Id = 1, Username = "test", Email = "test@test.local", Role = role });
+        var token = scope.ServiceProvider.GetRequiredService<IJwtTokenGenerator>().GenerateToken(user);
         var client = CreateHttpsClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client;
+        return (client, user);
     }
+
+    public async Task<HttpClient> CreateClientAsAsync(Roles role) => (await CreateUserAsync(role)).Client;
 
     public async Task WithDbAsync(Func<AppDbContext, Task> action)
     {
@@ -80,11 +90,27 @@ public sealed class FakeEmailSender : IEmailSender
 
     public int Count => _sent.Count;
 
-    public string LastCodeFor(string email) =>
-        Regex.Match(_sent.Last(message => message.To == email).Body, "<b>([0-9]{6})</b>").Groups[1].Value;
+    /// <summary>The number of next sends that fail, like a mail server that is down for a moment.</summary>
+    public int FailuresLeft;
 
-    public Task SendEmailAsync(string toEmail, string subject, string htmlBody)
+    /// <summary>Emails are sent in the background, so this waits for one to arrive.</summary>
+    public async Task<string> WaitForCodeAsync(string email)
     {
+        for (var i = 0; i < 100; i++)
+        {
+            var body = _sent.LastOrDefault(message => message.To == email).Body;
+            if (body != null)
+                return Regex.Match(body, "<b>([0-9]{6})</b>").Groups[1].Value;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The email was not sent.");
+    }
+
+    public Task SendEmailAsync(string toEmail, string subject, string htmlBody, CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Decrement(ref FailuresLeft) >= 0)
+            throw new InvalidOperationException("Mail server is not available.");
+
         _sent.Enqueue((toEmail, htmlBody));
         return Task.CompletedTask;
     }

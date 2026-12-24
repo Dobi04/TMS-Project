@@ -17,7 +17,7 @@ namespace TMS.Infrastructure.EmailVerification
             _configuration = configuration;
         }
 
-        public async Task SendEmailAsync(string toEmail, string subject, string htmlBody)
+        public async Task SendEmailAsync(string toEmail, string subject, string htmlBody, CancellationToken cancellationToken = default)
         {
             var host = _configuration["Smtp:Host"]
                 ?? throw new InvalidOperationException("Smtp host is not configured");
@@ -44,7 +44,7 @@ namespace TMS.Infrastructure.EmailVerification
                 IsBodyHtml = true,
             };
             message.To.Add(toEmail);
-            await client.SendMailAsync(message);
+            await client.SendMailAsync(message, cancellationToken);
         }
     }
 }

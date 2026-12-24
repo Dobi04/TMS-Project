@@ -33,6 +33,16 @@ namespace TMS.Application.Services
             if (tyre is null || !tyre.IsActive)
                 throw new KeyNotFoundException($"Tyre with code '{code}' not found.");
 
+            return await _tyreRepository.WithLockedTyreAsync(tyre.Id, locked =>
+                CreateSaleForLockedTyreAsync(registeredById, dto, code, locked));
+        }
+
+        private async Task<SaleResponseDTO> CreateSaleForLockedTyreAsync(int registeredById, CreateSaleDTO dto, string code, Tyre? tyre)
+        {
+            // It may have been deactivated while this request waited for the lock.
+            if (tyre is null || !tyre.IsActive)
+                throw new KeyNotFoundException($"Tyre with code '{code}' not found.");
+
             var alreadySold = await _salesRepository.GetTotalSoldForTyreAsync(tyre.Id);
             var available = tyre.QuantityProduced - alreadySold;
             if (dto.QuantitySold > available)

@@ -15,7 +15,7 @@ public class AuthServicesTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IJwtTokenGenerator _jwt = Substitute.For<IJwtTokenGenerator>();
     private readonly IPasswordHasher _hasher = Substitute.For<IPasswordHasher>();
-    private readonly IEmailSender _email = Substitute.For<IEmailSender>();
+    private readonly IEmailQueue _email = Substitute.For<IEmailQueue>();
     private readonly IAuditLogRepository _audit = Substitute.For<IAuditLogRepository>();
     private readonly AuthServices _service;
 
@@ -82,7 +82,17 @@ public class AuthServicesTests
         var existing = await _service.RegisterAsync(Registration("taken@test.local"));
 
         Assert.Equal(fresh.Message, existing.Message);
-        await _email.DidNotReceiveWithAnyArgs().SendEmailAsync(default!, default!, default!);
+        _email.DidNotReceiveWithAnyArgs().Enqueue(default!);
+    }
+
+    [Fact]
+    public async Task Register_WithExistingEmail_StillHashesThePassword()
+    {
+        _users.FindByEmailAsync("taken@test.local").Returns(new User());
+
+        await _service.RegisterAsync(Registration("taken@test.local"));
+
+        _hasher.Received(1).Hash("Password1!");
     }
 
     [Fact]
@@ -93,8 +103,8 @@ public class AuthServicesTests
 
         await _service.RegisterAsync(dto);
 
-        await _email.Received(1).SendEmailAsync(
-            "new@test.local", Arg.Any<string>(), Arg.Is<string>(body => !body.Contains("<a href") && body.Contains("&lt;a href")));
+        _email.Received(1).Enqueue(Arg.Is<EmailMessage>(message =>
+            message.To == "new@test.local" && !message.HtmlBody.Contains("<a href") && message.HtmlBody.Contains("&lt;a href")));
     }
 
     [Fact]
@@ -127,7 +137,7 @@ public class AuthServicesTests
         await _service.ResendVerificationCodeAsync(new ResendVerificationCodeDTO { Email = pending.Email });
 
         Assert.Equal("123456", pending.VerificationCode);
-        await _email.DidNotReceiveWithAnyArgs().SendEmailAsync(default!, default!, default!);
+        _email.DidNotReceiveWithAnyArgs().Enqueue(default!);
     }
 
     private void GivenUser(User user)

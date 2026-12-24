@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using TMS.Domain.Entities;
+using TMS.Domain.Enums;
 
 namespace TMS.IntegrationTests;
 
@@ -15,7 +17,7 @@ public class AuthFlowTests(DatabaseFixture database)
         await using var api = new TmsApi(database.ConnectionString);
         var client = api.CreateHttpsClient();
         var name = await RegisterAsync(client);
-        var verify = await VerifyAsync(client, name, api.Emails.LastCodeFor(Email(name)));
+        var verify = await VerifyAsync(client, name, await api.Emails.WaitForCodeAsync(Email(name)));
         Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
 
         var login = await client.PostAsJsonAsync("/api/auth/login", new { username = name, password = Password });
@@ -38,7 +40,7 @@ public class AuthFlowTests(DatabaseFixture database)
         await using var api = new TmsApi(database.ConnectionString);
         var client = api.CreateHttpsClient();
         var name = await RegisterAsync(client);
-        var code = api.Emails.LastCodeFor(Email(name));
+        var code = await api.Emails.WaitForCodeAsync(Email(name));
         var wrongCode = code == "000000" ? "111111" : "000000";
 
         for (var i = 0; i < 5; i++)
@@ -46,6 +48,7 @@ public class AuthFlowTests(DatabaseFixture database)
 
         Assert.Equal(HttpStatusCode.BadRequest, (await VerifyAsync(client, name, code)).StatusCode);
         await client.PostAsJsonAsync("/api/auth/resend-code", new { email = Email(name) });
+        await Task.Delay(300);
         Assert.Equal(1, api.Emails.Count);
         await api.WithDbAsync(async db => Assert.False(await db.Users.AnyAsync(user => user.Username == name)));
     }
@@ -56,7 +59,7 @@ public class AuthFlowTests(DatabaseFixture database)
         await using var api = new TmsApi(database.ConnectionString);
         var client = api.CreateHttpsClient();
         var name = await RegisterAsync(client);
-        var code = api.Emails.LastCodeFor(Email(name));
+        var code = await api.Emails.WaitForCodeAsync(Email(name));
         var wrongCode = code == "000000" ? "111111" : "000000";
 
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => VerifyAsync(client, name, wrongCode)));
@@ -91,6 +94,48 @@ public class AuthFlowTests(DatabaseFixture database)
 
         Assert.Equal(HttpStatusCode.Unauthorized, login.StatusCode);
     }
+
+    [Fact]
+    public async Task Register_WhenTheMailServerFailsOnce_SucceedsAndTheCodeArrivesLater()
+    {
+        await using var api = new TmsApi(database.ConnectionString);
+        api.Emails.FailuresLeft = 1;
+
+        var name = await RegisterAsync(api.CreateHttpsClient());
+
+        Assert.Matches("^[0-9]{6}$", await api.Emails.WaitForCodeAsync(Email(name)));
+    }
+
+    [Fact]
+    public async Task DeactivatedUser_LosesAccessWithAnExistingToken()
+    {
+        await using var api = new TmsApi(database.ConnectionString);
+        var (client, user) = await api.CreateUserAsync(Roles.QualitySupervisor);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/tyre")).StatusCode);
+
+        await ChangeUserAsync(api, user.Id, account => account.IsActive = false);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/tyre")).StatusCode);
+        var me = await client.GetFromJsonAsync<Dictionary<string, string?>>("/api/auth/me");
+        Assert.Null(me!["username"]);
+    }
+
+    [Fact]
+    public async Task ChangedRole_InvalidatesAnExistingToken()
+    {
+        await using var api = new TmsApi(database.ConnectionString);
+        var (client, user) = await api.CreateUserAsync(Roles.QualitySupervisor);
+
+        await ChangeUserAsync(api, user.Id, account => account.Role = Roles.ProductionOperator);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/tyre")).StatusCode);
+    }
+
+    private static Task ChangeUserAsync(TmsApi api, int id, Action<User> change) => api.WithDbAsync(async db =>
+    {
+        change(await db.Users.SingleAsync(user => user.Id == id));
+        await db.SaveChangesAsync();
+    });
 
     private static string Email(string name) => $"{name}@test.local";
 

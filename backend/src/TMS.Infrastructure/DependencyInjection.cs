@@ -34,6 +34,10 @@ namespace TMS.Infrastructure
             services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
             services.AddScoped<IUserRepository, UserRepository>();
             services.AddScoped<IEmailSender, SmtpEmailSender>();
+            services.AddSingleton(TimeProvider.System);
+            services.AddSingleton<EmailQueue>();
+            services.AddSingleton<IEmailQueue>(provider => provider.GetRequiredService<EmailQueue>());
+            services.AddHostedService<EmailBackgroundService>();
 
             services.AddScoped<IMachineRepository, MachineRepository>();
             services.AddScoped<ITyreRepository, TyreRepository>();
