@@ -14,9 +14,11 @@ namespace TMS.Application.Services
         #region Constants and Constructors
         private readonly ITyreRepository _tyreRepository;
         private readonly IMachineRepository _machineRepository;
+        private readonly ISalesRepository _salesRepository;
 
-        public TyreService(ITyreRepository tyreRepository, IMachineRepository machineRepository)
+        public TyreService(ITyreRepository tyreRepository, IMachineRepository machineRepository, ISalesRepository salesRepository)
         {
+            this._salesRepository = salesRepository;
             this._tyreRepository = tyreRepository;
             this._machineRepository = machineRepository;
         }
@@ -35,42 +37,46 @@ namespace TMS.Application.Services
             return await GetPagedResponseAsync(filter);
         }
 
-        public async Task<TyreResponseDTO> UpdateTyreAsync(int id, UpdateTyreDTO dto)
-        {
-            var tyre = await _tyreRepository.FindByIdAsync(id)
-            ?? throw new KeyNotFoundException("Tyre not found.");
+        public Task<TyreResponseDTO> UpdateTyreAsync(int id, UpdateTyreDTO dto) =>
+            _tyreRepository.WithLockedTyreAsync(id, async tyre =>
+            {
+                if (tyre is null || !tyre.IsActive)
+                    throw new KeyNotFoundException("Tyre not found.");
 
-            var machine = await _machineRepository.FindByMachineNumberAsync(dto.MachineNumber);
-            if (machine is null || !machine.IsActive)
-                throw new KeyNotFoundException($"Machine with number {dto.MachineNumber} not found.");
+                var machine = await _machineRepository.FindByMachineNumberAsync(dto.MachineNumber);
+                if (machine is null || !machine.IsActive)
+                    throw new KeyNotFoundException($"Machine with number {dto.MachineNumber} not found.");
 
-            var duplicate = await _tyreRepository.FindByCodeAsync(dto.Code);
-            if (duplicate != null && duplicate.Id != id)
-                throw new InvalidOperationException("A tyre with this code already exists.");
+                var duplicate = await _tyreRepository.FindByCodeAsync(dto.Code);
+                if (duplicate != null && duplicate.Id != id)
+                    throw new InvalidOperationException("A tyre with this code already exists.");
 
-            tyre.Code = dto.Code;
-            tyre.QuantityProduced = dto.QuantityProduced;
-            tyre.OperatorId = dto.OperatorId;
-            tyre.ProductionDate = dto.ProductionDate;
-            tyre.ProductionShift = dto.ProductionShift;
-            tyre.MachineNumber = dto.MachineNumber;
-            tyre.IsActive = dto.IsActive;
+                var alreadySold = await _salesRepository.GetTotalSoldForTyreAsync(id);
+                if (dto.QuantityProduced < alreadySold)
+                    throw new InvalidOperationException($"Quantity produced cannot be below {alreadySold}, the quantity already sold.");
 
-            await _tyreRepository.SaveChangesAsync();
+                tyre.Code = dto.Code;
+                tyre.QuantityProduced = dto.QuantityProduced;
+                tyre.OperatorId = dto.OperatorId;
+                tyre.ProductionDate = dto.ProductionDate;
+                tyre.ProductionShift = dto.ProductionShift;
+                tyre.MachineNumber = dto.MachineNumber;
+                tyre.IsActive = dto.IsActive;
 
-            return ToResponseDto(tyre);
+                await _tyreRepository.SaveChangesAsync();
+                return ToResponseDto(tyre);
+            });
 
-        }
+        public Task DeleteTyreAsync(int id) =>
+            _tyreRepository.WithLockedTyreAsync(id, async tyre =>
+            {
+                if (tyre is null || !tyre.IsActive)
+                    throw new KeyNotFoundException("Tyre not found.");
 
-        public async Task DeleteTyreAsync(int id)
-        {
-            var tyre = await _tyreRepository.FindByIdAsync(id)
-            ?? throw new KeyNotFoundException("Tyre not found.");
-
-            tyre.IsActive = false;
-
-            await _tyreRepository.SaveChangesAsync();
-        }
+                tyre.IsActive = false;
+                await _tyreRepository.SaveChangesAsync();
+                return true;
+            });
         #endregion
 
         #region Shared Operations

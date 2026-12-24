@@ -269,6 +269,8 @@ API_PROXY_TARGET=https://localhost:7084
 ## 🔑 Authentication
 
 - Registration goes through **email verification**: the user is first stored as a `PendingUserRegistration`, receives a code by email, and only becomes a real `User` after calling `verify-email`.
+- Emails are sent by a background service that tries up to three times, so registration does not wait for the mail server. Failures are written to the log.
+- Every request checks that the account is active and still has the role from its token. After a role change the user must log in again.
 - Login (`/login`) issues a **JWT token**, sent either as an `Authorization: Bearer <token>` header or as an `authToken` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). Because of `SameSite=Strict`, the frontend and the API must be served from the same site in production.
 - Passwords are stored hashed using **BCrypt**.
 - Sensitive routes (login/register) are protected by a rate-limiting policy (10 requests/min per IP address).
@@ -286,15 +288,15 @@ dotnet test tests/TMS.IntegrationTests   # needs Docker running
 ```
 
 - **Unit tests** cover login, registration, email verification, stock checks and tyre management rules.
-- **Integration tests** start a temporary MySQL container, apply the migrations and call the real API: registration to login, attempt and rate limits, role access, and production to sale to stock report.
+- **Integration tests** start a temporary MySQL container, apply the migrations and call the real API: registration to login, attempt and rate limits, role access, and production to sale to stock report, parallel sales, and access after deactivation.
 
 ---
 
 ## ⚠ Known Limitations
 
 - The backend reads and writes only through the master; the replicas are not used for reads yet.
-- Two sales of the same tyre submitted at the same moment could together exceed the stock, because the check and the insert are not in one locked transaction.
-- Deactivating a tyre that has sales gives it a negative balance in the stock report.
+- Verification emails wait in memory. If the API restarts before one is sent, the user has to request a new code.
+- Deactivated tyres are left out of the stock report together with their sales. The sales stay visible in the sales history.
 
 ---
 

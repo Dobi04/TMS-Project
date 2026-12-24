@@ -95,7 +95,8 @@ namespace TMS.Infrastructure.Persistence.Configurations.Repositories
         public async Task<Dictionary<string, int>> GetSoldByCodeAsync(DateTime asOfDate) =>
             await _appDbContext.Sales
                 .Where(s => s.IsActive && s.SaleDate.Date <= asOfDate.Date)
-                .Join(_appDbContext.Tyres,
+                // Same rule as GetProducedByCodeAsync: deactivated tyres are not in stock, so neither side counts them.
+                .Join(_appDbContext.Tyres.Where(tyre => tyre.IsActive),
                     sale => sale.TyreId,
                     tyre => tyre.Id,
                     (sale, tyre) => new { tyre.Code, sale.QuantitySold })

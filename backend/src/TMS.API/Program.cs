@@ -1,8 +1,11 @@
+using System.Security.Claims;
 using System.Text;
 using TMS.Application;
 using TMS.Infrastructure;
 using TMS.API.Services;
 using TMS.Application.Interfaces;
+using TMS.Application.Interfaces.Repositories;
+using TMS.Domain.Enums;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -92,6 +95,16 @@ builder.Services.AddAuthentication(options =>
                 context.Token = token;
             }
             return Task.CompletedTask;
+        },
+        // Checked on every request, so deactivation and role changes do not wait for the token to expire.
+        OnTokenValidated = async context =>
+        {
+            var hasId = int.TryParse(context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier), out var userId);
+            var hasRole = Enum.TryParse<Roles>(context.Principal?.FindFirstValue(ClaimTypes.Role), out var role);
+            var users = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+
+            if (!hasId || !hasRole || !await users.IsSessionValidAsync(userId, role))
+                context.Fail("The account is not active or its role has changed.");
         }
     };
 });

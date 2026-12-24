@@ -27,6 +27,12 @@ namespace TMS.Application.Interfaces.Repositories
         #endregion
 
         #region Command Methods
+        /// <summary>
+        /// Runs the action in a transaction that holds a lock on the tyre row, so two requests cannot
+        /// check and change the stock of the same tyre at once. The tyre is null when it does not exist.
+        /// </summary>
+        Task<T> WithLockedTyreAsync<T>(int id, Func<Tyre?, Task<T>> action);
+
         Task AddAsync(Tyre tyre);
         Task SaveChangesAsync();
         #endregion

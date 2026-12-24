@@ -2,6 +2,7 @@
 using TMS.Application;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Text;
 using TMS.Application.DTOs.ReportDTOs;
 using TMS.Application.DTOs.TyreDTOs;
@@ -132,6 +133,25 @@ namespace TMS.Infrastructure.Persistence.Configurations.Repositories
         #endregion
 
         #region Command Methods
+        public async Task<T> WithLockedTyreAsync<T>(int id, Func<Tyre?, Task<T>> action)
+        {
+            // Read committed: once the lock is granted, later reads see what the previous holder saved.
+            await using var transaction = await _appDbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+
+            var rows = await _appDbContext.Tyres
+                .FromSql($"SELECT * FROM Tyre WHERE Id = {id} FOR UPDATE")
+                .ToListAsync();
+            var tyre = rows.SingleOrDefault();
+
+            // An instance loaded before the lock keeps its old values until it is reloaded.
+            if (tyre != null)
+                await _appDbContext.Entry(tyre).ReloadAsync();
+
+            var result = await action(tyre);
+            await transaction.CommitAsync();
+            return result;
+        }
+
         public Task AddAsync(Tyre tyre) => _appDbContext.Tyres.AddAsync(tyre).AsTask();
 
         public async Task SaveChangesAsync() => await _appDbContext.SaveChangesAsync();

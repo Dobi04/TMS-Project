@@ -11,9 +11,13 @@ public class SalesServiceTests
     private readonly ITyreRepository _tyres = Substitute.For<ITyreRepository>();
     private readonly SalesService _service;
 
+    private readonly Tyre _tyre = new() { Id = 1, Code = "T-1", QuantityProduced = 100 };
+
     public SalesServiceTests()
     {
-        _tyres.FindByCodeAsync("T-1").Returns(new Tyre { Id = 1, Code = "T-1", QuantityProduced = 100 });
+        _tyres.FindByCodeAsync("T-1").Returns(_tyre);
+        _tyres.WithLockedTyreAsync(1, Arg.Any<Func<Tyre?, Task<SaleResponseDTO>>>())
+            .Returns(call => call.Arg<Func<Tyre?, Task<SaleResponseDTO>>>()(_tyre));
         _sales.GetTotalSoldForTyreAsync(1).Returns(70);
         _service = new SalesService(_sales, _tyres);
     }
@@ -50,6 +54,15 @@ public class SalesServiceTests
         _tyres.FindByCodeAsync("OLD").Returns(new Tyre { Id = 2, Code = "OLD", QuantityProduced = 100, IsActive = false });
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.CreateSaleAsync(5, Sale("OLD", 1)));
+    }
+
+    [Fact]
+    public async Task CreateSale_WhenTyreIsDeactivatedWhileWaitingForTheLock_IsRejected()
+    {
+        _tyres.WithLockedTyreAsync(1, Arg.Any<Func<Tyre?, Task<SaleResponseDTO>>>())
+            .Returns(call => call.Arg<Func<Tyre?, Task<SaleResponseDTO>>>()(new Tyre { Id = 1, IsActive = false, QuantityProduced = 100 }));
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _service.CreateSaleAsync(5, Sale("T-1", 1)));
     }
 
     private static CreateSaleDTO Sale(string code, int quantity) => new()

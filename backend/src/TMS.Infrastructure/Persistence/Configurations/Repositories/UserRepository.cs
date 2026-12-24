@@ -1,5 +1,6 @@
 ﻿using TMS.Application.Interfaces.Repositories;
 using TMS.Domain.Entities;
+using TMS.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
@@ -21,6 +22,9 @@ namespace TMS.Infrastructure.Persistence.Configurations.Repositories
         public async Task<User?> FindByEmailAsync(string email) => await _appDbContext.Users.FirstOrDefaultAsync(u => u.Email == email);
 
         public async Task<User?> FindByUsernameAsync(string username) => await _appDbContext.Users.FirstOrDefaultAsync(u => u.Username == username);
+
+        public Task<bool> IsSessionValidAsync(int userId, Roles role) =>
+            _appDbContext.Users.AnyAsync(u => u.Id == userId && u.IsActive && u.Role == role);
 
         public async Task<PendingUserRegistration?> FindPendingByEmailAsync(string email) => await _appDbContext.PendingUserRegistrations.FirstOrDefaultAsync(r => r.Email == email);
 
