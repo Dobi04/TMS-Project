@@ -1,5 +1,7 @@
 # TMS Project — Tyre Manufacturing / Management System
 
+[![CI](https://github.com/Dobi04/TMS-Project/actions/workflows/ci.yml/badge.svg)](https://github.com/Dobi04/TMS-Project/actions/workflows/ci.yml)
+
 **TMS** is a full-stack system for tracking tyre production and sales (built with Michelin branding on the frontend), with clearly defined user roles, an audit log for all actions, and management reports. The backend is written in **.NET 10 / C#** (Clean Architecture), the frontend in **React 19 + TypeScript**, and data is stored in a **MySQL** database with master–slave replication (Docker).
 
 ---
@@ -7,6 +9,7 @@
 ## 📋 Table of Contents
 
 - [About the Project](#-about-the-project)
+- [Screenshots](#-screenshots)
 - [Architecture](#-architecture)
 - [Tech Stack](#-tech-stack)
 - [User Roles & Access](#-user-roles--access)
@@ -19,9 +22,9 @@
   - [3. Frontend (React)](#3-frontend-react)
 - [Environment Variables (.env)](#-environment-variables-env)
 - [Authentication](#-authentication)
-- [Roadmap / Planned Features](#-roadmap--planned-features)
+- [Tests](#-tests)
+- [Known Limitations](#-known-limitations)
 - [Contributing](#-contributing)
-- [License](#-license)
 
 ---
 
@@ -39,6 +42,20 @@ TMS provides:
 
 ---
 
+## 📸 Screenshots
+
+All data shown is made up.
+
+| Summary reports | Production history |
+|---|---|
+| ![Summary reports](docs/screenshots/reports.png) | ![Production history](docs/screenshots/production-history.png) |
+
+| Sales | Audit log |
+|---|---|
+| ![Sales](docs/screenshots/sales.png) | ![Audit log](docs/screenshots/audit-log.png) |
+
+---
+
 ## 🏗 Architecture
 
 The backend follows a **Clean Architecture** approach, split into 4 layers:
@@ -50,7 +67,7 @@ TMS.Infrastructure   → EF Core, MySQL, JWT/security implementations, email ver
 TMS.API              → ASP.NET Core Web API — controllers, authentication, Swagger
 ```
 
-The frontend is a separate **React SPA** that communicates with the backend over a REST API (and SignalR for real-time functionality).
+The frontend is a separate **React SPA** that communicates with the backend over a REST API.
 
 ---
 
@@ -72,11 +89,11 @@ The frontend is a separate **React SPA** that communicates with the backend over
 - React Router DOM 7
 - Zustand (state management)
 - Axios (HTTP client)
-- Microsoft SignalR client (real-time communication)
 - oxlint (linter)
 
 **Infrastructure**
 - Docker / Docker Compose (MySQL master + 2 slave instances with replication)
+- GitHub Actions (build, lint and tests on every pull request)
 
 ---
 
@@ -106,6 +123,9 @@ TMS-Project/
 │       ├── TMS.Application/      # DTOs, service interfaces
 │       ├── TMS.Domain/           # Entities (User, Tyre, Sales, Machine, AuditLog...) and enums
 │       └── TMS.Infrastructure/   # EF Core DbContext, migrations, security, email verification
+│   └── tests/
+│       ├── TMS.UnitTests/        # Service rules with substituted dependencies
+│       └── TMS.IntegrationTests/ # The real API against a MySQL container
 ├── frontend/
 │   └── src/
 │       ├── components/           # FilterBar, Pagination, SearchableSelect, ProtectedRoute...
@@ -182,30 +202,39 @@ Jwt__Key=<random key, at least 32 characters>
 Jwt__Issuer=MichelinTMS
 Jwt__Audience=MichelinTMSUsers
 Jwt__ExpiresInMinutes=60
+Smtp__Host=<smtp server>
+Smtp__Port=587
+Smtp__Username=<username>
+Smtp__Password=<password>
 ```
+
+SMTP is needed for registration, because the verification code is sent by email.
 
 Run migrations and start the app:
 
 ```bash
 dotnet restore
 dotnet ef database update --project ../TMS.Infrastructure --startup-project .
-dotnet run
+dotnet run --launch-profile https
 ```
 
-By default the backend expects the frontend at `http://localhost:5173` (CORS policy `AllowFrontend`), and the API itself runs on `https://localhost:7000` by default (check `launchSettings.json` / console output for the exact port).
+The API runs on `https://localhost:7084`.
+
+New accounts get the `Guest` role. There is no screen for changing roles yet, so set the first ones in the database:
+
+```sql
+UPDATE User SET Role = 'QualitySupervisor' WHERE Username = '<username>';
+```
 
 ### 3. Frontend (React)
 
 ```bash
 cd frontend
-cp .env.example .env
-# set VITE_API_BASE_URL (defaults to https://localhost:7000)
-
-npm install
+npm ci
 npm run dev
 ```
 
-The app will be available at `http://localhost:5173`.
+The app will be available at `http://localhost:5173`. The Vite dev server forwards `/api` requests to the backend, so the browser sees one origin. If the backend runs elsewhere, copy `frontend/.env.example` to `.env` and change `API_PROXY_TARGET`.
 
 ---
 
@@ -230,7 +259,7 @@ Jwt__ExpiresInMinutes=60
 **Frontend `.env`**:
 
 ```
-VITE_API_BASE_URL=https://localhost:7000
+API_PROXY_TARGET=https://localhost:7084
 ```
 
 > ⚠️ Don't commit a real `.env` file with actual passwords/secrets — use `.env.example` as a template.
@@ -240,17 +269,32 @@ VITE_API_BASE_URL=https://localhost:7000
 ## 🔑 Authentication
 
 - Registration goes through **email verification**: the user is first stored as a `PendingUserRegistration`, receives a code by email, and only becomes a real `User` after calling `verify-email`.
-- Login (`/login`) issues a **JWT token**, sent either as an `Authorization: Bearer <token>` header or as an `authToken` HTTP-only cookie.
+- Login (`/login`) issues a **JWT token**, sent either as an `Authorization: Bearer <token>` header or as an `authToken` cookie (`HttpOnly`, `Secure`, `SameSite=Strict`). Because of `SameSite=Strict`, the frontend and the API must be served from the same site in production.
 - Passwords are stored hashed using **BCrypt**.
 - Sensitive routes (login/register) are protected by a rate-limiting policy (10 requests/min per IP address).
+- A verification code allows 5 attempts. Requesting a new code does not reset the count; after that the user registers again once the code expires.
+- Login takes the same work for unknown usernames and wrong passwords, so response time does not reveal which accounts exist.
 
 ---
 
-## 🧭 Roadmap / Planned Features
+## 🧪 Tests
 
-- [ ] Filtering and pagination (10 items per page, with an option to show 5 older/5 newer) for all tables, for all roles and pages — modeled after the Audit Log
-- [ ] Register sales by tyre **Code** instead of the internal ID
-- [ ] Validate the machine number on registration — check that the machine exists in the database (new machines can only be added by QualitySupervisor/admin), returning a 404 error if it doesn't exist
+```bash
+cd backend
+dotnet test tests/TMS.UnitTests
+dotnet test tests/TMS.IntegrationTests   # needs Docker running
+```
+
+- **Unit tests** cover login, registration, email verification, stock checks and tyre management rules.
+- **Integration tests** start a temporary MySQL container, apply the migrations and call the real API: registration to login, attempt and rate limits, role access, and production to sale to stock report.
+
+---
+
+## ⚠ Known Limitations
+
+- The backend reads and writes only through the master; the replicas are not used for reads yet.
+- Two sales of the same tyre submitted at the same moment could together exceed the stock, because the check and the insert are not in one locked transaction.
+- Deactivating a tyre that has sales gives it a negative balance in the stock report.
 
 ---
 
