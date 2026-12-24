@@ -27,8 +27,9 @@ namespace TMS.API.Controllers
         #endregion
 
         #region Authentication Endpoints
+        // Called on every page load, so it must not use up the strict login limit.
         [HttpGet("me")]
-        [EnableRateLimiting("auth")]
+        [EnableRateLimiting("api")]
         [AllowAnonymous]
         public IActionResult Me()
         {
@@ -81,13 +82,7 @@ namespace TMS.API.Controllers
         [HttpPost("logout")]
         public IActionResult Logout()
         {
-            Response.Cookies.Delete("authToken", new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = true,
-                SameSite = SameSiteMode.None,
-                Path = "/"
-            });
+            Response.Cookies.Delete("authToken", CreateAuthCookieOptions());
             return Ok(new { message = "Logged out successfully." });
         }
 
@@ -134,16 +129,20 @@ namespace TMS.API.Controllers
             double minutes;
             if (!double.TryParse(_configuration["Jwt:ExpiresInMinutes"], out minutes))
                 throw new InvalidOperationException("Jwt:ExpiresInMinutes in not configured correctly");
-            var cookieOptions = new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = true,
-                SameSite = SameSiteMode.None,
-                Expires = DateTime.UtcNow.AddMinutes(minutes),
-                Path = "/"
-            };
+            var cookieOptions = CreateAuthCookieOptions();
+            cookieOptions.Expires = DateTime.UtcNow.AddMinutes(minutes);
             Response.Cookies.Append("authToken", token, cookieOptions);
         }
+
+        // Strict: the browser never sends the cookie with a request started by another site (CSRF protection).
+        // The frontend and the API must therefore share a site, see the Vite proxy in frontend/vite.config.ts.
+        private static CookieOptions CreateAuthCookieOptions() => new()
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Strict,
+            Path = "/"
+        };
         #endregion
     }
 }

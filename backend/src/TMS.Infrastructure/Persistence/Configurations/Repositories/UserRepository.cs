@@ -34,6 +34,17 @@ namespace TMS.Infrastructure.Persistence.Configurations.Repositories
             return Task.CompletedTask;
         }
 
+        public async Task<bool> TryUseVerificationAttemptAsync(int pendingRegistrationId, int maxAttempts)
+        {
+            var updatedRows = await _appDbContext.PendingUserRegistrations
+                .Where(r => r.Id == pendingRegistrationId && r.FailedVerificationAttempts < maxAttempts)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    r => r.FailedVerificationAttempts,
+                    r => r.FailedVerificationAttempts + 1));
+
+            return updatedRows == 1;
+        }
+
         public async Task SaveChangesAsync() => await _appDbContext.SaveChangesAsync();
     }
 }

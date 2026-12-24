@@ -15,6 +15,8 @@ public interface IUserRepository
     Task Add(User user);
     Task AddPendingAsync(PendingUserRegistration registration);
     Task RemovePendingAsync(PendingUserRegistration registration);
+    /// <summary>Counts one verification attempt. Returns false when the limit is already reached.</summary>
+    Task<bool> TryUseVerificationAttemptAsync(int pendingRegistrationId, int maxAttempts);
     Task SaveChangesAsync();
     #endregion
 }

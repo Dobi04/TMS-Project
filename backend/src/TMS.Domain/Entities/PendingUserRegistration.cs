@@ -10,5 +10,6 @@ namespace TMS.Domain.Entities
         public string PasswordHash { get; set; } = string.Empty;
         public string VerificationCode { get; set; } = string.Empty;
         public DateTime VerificationCodeExpiry { get; set; }
+        public int FailedVerificationAttempts { get; set; }
     }
 }

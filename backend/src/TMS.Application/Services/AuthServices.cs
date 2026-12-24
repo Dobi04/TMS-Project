@@ -18,6 +18,9 @@ public class AuthServices : IAuthServices
 {
     #region Constants and Constructors
     private const int VerificationCodeValidityMinutes = 5;
+    private const int MaxVerificationAttempts = 5;
+    private const string InvalidCodeMessage =
+        "Invalid email or verification code. If you used all attempts, register again in a few minutes.";
 
     private readonly IUserRepository _userRepository;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
@@ -47,6 +50,11 @@ public class AuthServices : IAuthServices
     public async Task<AuthResponseDTO> LoginAsync(LogInDTO dto)
     {
         var user = await _userRepository.FindByUsernameAsync(dto.Username);
+
+        // An unknown username must cost the same time as a wrong password, otherwise response time reveals which accounts exist.
+        if (user == null)
+            _passwordHasher.VerifyDummy(dto.Password);
+
         if (user == null || !_passwordHasher.Verify(dto.Password, user.PasswordHash))
         {
             await LogLoginAsync(user, dto.Username, AuditAction.LoginFailed, "Wrong username or password");
@@ -140,7 +148,7 @@ public class AuthServices : IAuthServices
         await _emailSender.SendEmailAsync(
             pendingRegistration.Email,
             "Verifikacija naloga",
-            $"<p>Zdravo {pendingRegistration.Name},</p><p>Tvoj verifikacioni kod je: <b>{code}</b></p>" +
+            $"<p>Zdravo {safeName},</p><p>Tvoj verifikacioni kod je: <b>{code}</b></p>" +
             $"<p>Kod važi {VerificationCodeValidityMinutes} minuta.</p>");
 
         return new MessageResponseDTO
@@ -158,6 +166,10 @@ public class AuthServices : IAuthServices
         {
             return new MessageResponseDTO { Message = "A new code has been sent." };
         }
+
+        // A new code must not give a new set of guesses. The response stays the same so it reveals nothing.
+        if (pendingRegistration.FailedVerificationAttempts >= MaxVerificationAttempts)
+            return new MessageResponseDTO { Message = "A new code has been sent." };
 
         var code = GenerateVerificationCode();
         pendingRegistration.VerificationCode = code;
@@ -177,13 +189,17 @@ public class AuthServices : IAuthServices
     {
         var pendingRegistration = await _userRepository.FindPendingByEmailAsync(dto.Email);
         if (pendingRegistration == null)
-            throw new InvalidOperationException("Invalid email or verification code");
+            throw new InvalidOperationException(InvalidCodeMessage);
+
+        // The attempt is counted in the database before the code is compared, so parallel requests cannot exceed the limit.
+        if (!await _userRepository.TryUseVerificationAttemptAsync(pendingRegistration.Id, MaxVerificationAttempts))
+            throw new InvalidOperationException(InvalidCodeMessage);
 
         var expectedCode = Encoding.UTF8.GetBytes(pendingRegistration.VerificationCode);
         var providedCode = Encoding.UTF8.GetBytes(dto.Code ?? string.Empty);
         if (expectedCode.Length != providedCode.Length ||
             !CryptographicOperations.FixedTimeEquals(expectedCode, providedCode))
-            throw new InvalidOperationException("Invalid email or verification code");
+            throw new InvalidOperationException(InvalidCodeMessage);
 
         if (pendingRegistration.VerificationCodeExpiry < DateTime.UtcNow)
             throw new InvalidOperationException("Verification code has expired please request a new one");
